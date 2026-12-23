@@ -47,6 +47,8 @@ import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.SchedulerFactory;
 import org.quartz.Trigger;
+import org.quartz.Trigger.TriggerState;
+import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 
 import fr.paris.lutece.plugins.scheduler.quartz.Constants;
@@ -78,23 +80,52 @@ public class JobSchedulerService
     private boolean _clusterEnabled;
     private Scheduler _localScheduler;
     private Scheduler _clusteredScheduler;
+    // set once the start of the scheduler succeeded: before, it is not expected to run the jobs
+    private volatile boolean _bLocalStarted;
+    private volatile boolean _bClusteredStarted;
+    private volatile boolean _bShuttingDown;
 
     JobSchedulerService( )
     {
         // Ctor
     }
 
+    /**
+     * Constructor for the tests, outside of a CDI container
+     *
+     * @param bClusterEnabled
+     *            true to start the clustered scheduler too
+     */
+    JobSchedulerService( boolean bClusterEnabled )
+    {
+        _clusterEnabled = bClusterEnabled;
+    }
+
     @PostConstruct
     void initJobSchedulerService( )
     {
+        initSchedulers( loadProperties( LOCAL_SCHEDULER_PROPERTIES_FILENAME ),
+                _clusterEnabled ? loadProperties( CLUSTERED_SCHEDULER_PROPERTIES_FILENAME ) : null );
+    }
+
+    /**
+     * Creates and starts the local scheduler, and the clustered one when the cluster is enabled
+     *
+     * @param localProperties
+     *            the Quartz properties of the local scheduler
+     * @param clusterProperties
+     *            the Quartz properties of the clustered scheduler, ignored when the cluster is not enabled
+     */
+    void initSchedulers( Properties localProperties, Properties clusterProperties )
+    {
         try
         {
-            Properties localProperties = loadProperties( LOCAL_SCHEDULER_PROPERTIES_FILENAME );
             SchedulerFactory factory = new StdSchedulerFactory( localProperties );
             _localScheduler = factory.getScheduler( );
             _localScheduler.setJobFactory( new LuteceJobFactory( ) );
             _localScheduler.getListenerManager( ).addJobListener( new DaemonEntryJobListener( ) );
             _localScheduler.start( );
+            _bLocalStarted = true;
             _logger.info( "Lutece local job scheduler started." );
         }
         catch( SchedulerException e )
@@ -105,12 +136,12 @@ public class JobSchedulerService
         {
             if ( _clusterEnabled )
             {
-                Properties clusterProperties = loadProperties( CLUSTERED_SCHEDULER_PROPERTIES_FILENAME );
                 SchedulerFactory clusteredFactory = new StdSchedulerFactory( clusterProperties );
                 _clusteredScheduler = clusteredFactory.getScheduler( );
                 _clusteredScheduler.setJobFactory( new LuteceJobFactory( ) );
                 _clusteredScheduler.getListenerManager( ).addJobListener( new DaemonEntryJobListener( ) );
                 _clusteredScheduler.start( );
+                _bClusteredStarted = true;
                 _logger.info( "Lutece clustered job scheduler started." );
             }
         }
@@ -172,9 +203,8 @@ public class JobSchedulerService
     public Date scheduleJob( JobDetail job, Trigger trigger )
     {
         Date date = null;
-        boolean clustered = Boolean.parseBoolean( (String) job.getJobDataMap( ).get( Constants.DAEMON_CLUSTERED_JOB_MAP_KEY ) );
-        
-        if ( _clusterEnabled && clustered && _clusteredScheduler != null )
+
+        if ( isClusteredJob( job ) )
         {
             try
             {
@@ -257,9 +287,108 @@ public class JobSchedulerService
         return date;
     }
 
+    /**
+     * Tells whether the Quartz schedulers can run the jobs: each scheduler whose start succeeded must be neither shut down nor in standby (LUT-36341).
+     * <p>
+     * Always true before the start of a scheduler, and once the shutdown of this service has begun, so that a normal stop of the application never
+     * reports a dead scheduler. A scheduler whose start failed is not checked: the failure is logged at the start.
+     * </p>
+     * <p>
+     * Reads only the in-memory state of the schedulers, never their job store: the clustered one is in the database, and the liveness probe must not
+     * depend on it.
+     * </p>
+     *
+     * @return true if the schedulers that were started can run the jobs
+     */
+    public boolean isAlive( )
+    {
+        return _bShuttingDown || ( isAlive( _localScheduler, _bLocalStarted, "local" ) && isAlive( _clusteredScheduler, _bClusteredStarted, "clustered" ) );
+    }
+
+    private boolean isAlive( Scheduler scheduler, boolean bStarted, String strSchedulerName )
+    {
+        if ( scheduler == null || !bStarted )
+        {
+            return true;
+        }
+        try
+        {
+            return !scheduler.isShutdown( ) && !scheduler.isInStandbyMode( );
+        }
+        catch( SchedulerException e )
+        {
+            _logger.warn( "Unable to read the state of the Lutece {} job scheduler", strSchedulerName, e );
+            return false;
+        }
+    }
+
+    /**
+     * Tells whether a job is scheduled in the clustered scheduler rather than in the local one, as {@link #scheduleJob(JobDetail, Trigger)} does.
+     * Reads only the job and the configuration, never the job store.
+     *
+     * @param job
+     *            the job
+     * @return true if the job is scheduled in the clustered scheduler
+     */
+    public boolean isClusteredJob( JobDetail job )
+    {
+        return _clusterEnabled && _clusteredScheduler != null
+                && Boolean.parseBoolean( (String) job.getJobDataMap( ).get( Constants.DAEMON_CLUSTERED_JOB_MAP_KEY ) );
+    }
+
+    /**
+     * Tells whether a trigger of the local scheduler can fire again: it exists and is neither complete nor in error. A paused or blocked trigger can
+     * fire again (LUT-36341).
+     * <p>
+     * Only the local scheduler is read: its job store is in memory (RAMJobStore). The clustered scheduler is never read here, because its job store is
+     * the database: this method is called by the liveness probe, which must not depend on the database (a slow database would make the probe time
+     * out and restart the instance; the readiness probe checks the database).
+     * </p>
+     *
+     * @param triggerKey
+     *            the key of the trigger
+     * @return false if the local scheduler does not have the trigger, or if it can no longer fire; true if the state cannot be read (shut down
+     *         scheduler): a dead scheduler is told by {@link #isAlive()}
+     */
+    public boolean canFireAgainLocally( TriggerKey triggerKey )
+    {
+        if ( _localScheduler == null )
+        {
+            return false;
+        }
+        try
+        {
+            TriggerState state = _localScheduler.getTriggerState( triggerKey );
+            return state != TriggerState.NONE && state != TriggerState.COMPLETE && state != TriggerState.ERROR;
+        }
+        catch( SchedulerException e )
+        {
+            _logger.debug( "Unable to read the state of the trigger {}", triggerKey, e );
+            return true;
+        }
+    }
+
+    /**
+     * @return the local scheduler, for the tests
+     */
+    Scheduler getLocalScheduler( )
+    {
+        return _localScheduler;
+    }
+
+    /**
+     * @return the clustered scheduler, for the tests
+     */
+    Scheduler getClusteredScheduler( )
+    {
+        return _clusteredScheduler;
+    }
+
     void contextDestroyed( @Observes @Priority( value = 2 ) @Destroyed( ApplicationScoped.class ) ServletContext context )
     {
         _logger.info( "JobSchedulerService is shuting down" );
+        // the schedulers are shut down on purpose: they are not reported dead
+        _bShuttingDown = true;
 
         try
         {
