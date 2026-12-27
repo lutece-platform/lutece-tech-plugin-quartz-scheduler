@@ -214,7 +214,7 @@ public class JobSchedulerService
                 if ( !_clusteredScheduler.checkExists( job.getKey( ) ) )
                 {
                     date = _clusteredScheduler.scheduleJob( job, trigger );
-                    _logger.info( "New clustered job scheduled : {}", job.getKey( ).getName( ) );
+                    _logger.debug( "New clustered job scheduled : {}", job.getKey( ).getName( ) );
                 }
             }
             catch( SchedulerException e )
@@ -229,7 +229,7 @@ public class JobSchedulerService
                 try
                 {
                     date = _localScheduler.scheduleJob( job, trigger );
-                    _logger.info( "New local job scheduled : {}", job.getKey( ).getName( ) );
+                    _logger.debug( "New local job scheduled : {}", job.getKey( ).getName( ) );
                 }
                 catch( SchedulerException e )
                 {
@@ -440,7 +440,7 @@ public class JobSchedulerService
 
     void contextDestroyed( @Observes @Priority( value = 2 ) @Destroyed( ApplicationScoped.class ) ServletContext context )
     {
-        _logger.info( "JobSchedulerService is shuting down" );
+        _logger.debug( "JobSchedulerService is shuting down" );
         // the schedulers are shut down on purpose: they are not reported dead
         _bShuttingDown = true;
 

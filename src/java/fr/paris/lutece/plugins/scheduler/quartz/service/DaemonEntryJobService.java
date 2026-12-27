@@ -59,7 +59,7 @@ public class DaemonEntryJobService
         }
         catch( Exception e )
         {
-            _logger.info( "QuartzCacheService not available" );
+            _logger.warn( "QuartzCacheService not available: {}", e.toString( ) );
         }
     }
 
