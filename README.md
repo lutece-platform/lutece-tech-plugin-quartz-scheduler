@@ -43,4 +43,12 @@ Extract from quartz-scheduler.properties
 ## Core daemons
 quartzscheduler.daemon.anonymizationDaemon.disallowedClusterConcurrentExecution=true
 ...
-``` 
+```
+
+## Delayed runs
+
+A daemon can be asked to run after a delay (`AppDaemonService.signalDaemon( id, delay, unit )`): the mail daemon does so when the SMTP server cannot be reached (`mail.daemon.retryonerror.waittime`, 60 seconds by default). The delay is respected; it was ignored before, and the daemon ran again at once, several times per second as long as the server was down. Only one delayed run waits for a daemon: the earliest one.
+
+## Logs of the runs
+
+With lutece-core 8.1.0, the runs are logged as with the scheduler of the core, on `lutece.daemon.<daemon id>` (see `UPGRADING.md` in lutece-core). With an earlier core, the daemons run without these lines. When a daemon fails, Quartz also writes its own line at each run (logger `org.quartz.core.JobRunShell`).
