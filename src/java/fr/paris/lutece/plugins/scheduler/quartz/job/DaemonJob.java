@@ -38,7 +38,9 @@ import org.quartz.Job;
 import org.quartz.JobExecutionContext;
 import org.quartz.JobExecutionException;
 
+import fr.paris.lutece.plugins.scheduler.quartz.Constants;
 import fr.paris.lutece.portal.service.daemon.Daemon;
+import fr.paris.lutece.portal.service.daemon.DaemonRunner;
 import fr.paris.lutece.portal.service.plugin.PluginService;
 
 /**
@@ -47,6 +49,9 @@ import fr.paris.lutece.portal.service.plugin.PluginService;
 @DisallowConcurrentExecution
 public class DaemonJob implements Job
 {
+
+    /** lutece-core 8.1 runs the daemon and logs what the run did (DaemonRunner); lutece-core 8.0 does not have this class */
+    private static final boolean RUN_BY_CORE = isRunByCore( );
 
     private final Daemon _daemon;
 
@@ -71,7 +76,15 @@ public class DaemonJob implements Job
         {
             if ( PluginService.isPluginEnable( _daemon.getPluginName( ) ) )
             {
-                _daemon.run( );
+                if ( RUN_BY_CORE )
+                {
+                    DaemonRunner.run( context.getJobDetail( ).getJobDataMap( ).getString( Constants.DAEMON_ENTRY_ID_JOB_MAP_KEY ), _daemon );
+                }
+                else
+                {
+                    _daemon.run( );
+                }
+
                 context.setResult( _daemon.getLastRunLogs( ) );
             }
             else
@@ -85,4 +98,16 @@ public class DaemonJob implements Job
         }
     }
 
+    private static boolean isRunByCore( )
+    {
+        try
+        {
+            Class.forName( "fr.paris.lutece.portal.service.daemon.DaemonRunner", false, DaemonJob.class.getClassLoader( ) );
+            return true;
+        }
+        catch( ClassNotFoundException e )
+        {
+            return false;
+        }
+    }
 }
