@@ -117,7 +117,7 @@ class DaemonJobTest
     private static LoggerConfig root( )
     {
         LogManager.getLogger( DaemonJobTest.class );
-        return LoggerContext.getContext( false ).getConfiguration( ).getLoggerConfig( "lutece" );
+        return LoggerContext.getContext( false ).getConfiguration( ).getRootLogger( );
     }
 
     private JobExecutionContext context( )
