@@ -43,11 +43,13 @@ import org.apache.logging.log4j.Logger;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.quartz.JobDetail;
 import org.quartz.JobKey;
+import org.quartz.ObjectAlreadyExistsException;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.quartz.SchedulerFactory;
 import org.quartz.Trigger;
 import org.quartz.Trigger.TriggerState;
+import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
 import org.quartz.impl.StdSchedulerFactory;
 
@@ -73,6 +75,7 @@ public class JobSchedulerService
 {
     private static final String LOCAL_SCHEDULER_PROPERTIES_FILENAME = "**quartz-local.properties";
     private static final String CLUSTERED_SCHEDULER_PROPERTIES_FILENAME = "**quartz-cluster.properties";
+    private static final String DELAYED_TRIGGER_NAME_SUFFIX = "_delayed";
 
     private Logger _logger = LogManager.getLogger( "lutece.scheduler.quartz" );
     @ConfigProperty( name = "quartzscheduler.cluster.enable", defaultValue = "false" )
@@ -258,6 +261,20 @@ public class JobSchedulerService
 
     public Date executeJob( JobKey jobKey )
     {
+        return executeJob( jobKey, 0L );
+    }
+
+    /**
+     * Runs a job once more, in addition to its schedule
+     *
+     * @param jobKey
+     *            the key of the job
+     * @param lDelay
+     *            the delay before the run in milliseconds, 0 to run now. A delayed run replaces the one that is still waiting for the same job.
+     * @return the date of the run, null if the job is not known
+     */
+    public Date executeJob( JobKey jobKey, long lDelay )
+    {
         Date date = null;
         try
         {
@@ -266,8 +283,7 @@ public class JobSchedulerService
                 JobDetail jobDetail = _localScheduler.getJobDetail( jobKey );
                 if ( null != jobDetail )
                 {
-                    _localScheduler.triggerJob( jobKey );
-                    date = new Date();
+                    date = triggerJob( _localScheduler, jobKey, lDelay );
                 }
             }
             if ( _clusteredScheduler != null && null == date )
@@ -275,8 +291,7 @@ public class JobSchedulerService
                 JobDetail jobDetail = _clusteredScheduler.getJobDetail( jobKey );
                 if ( null != jobDetail )
                 {
-                    _clusteredScheduler.triggerJob( jobKey );
-                    date = new Date();
+                    date = triggerJob( _clusteredScheduler, jobKey, lDelay );
                 }
             }
         }
@@ -284,6 +299,36 @@ public class JobSchedulerService
         {
             _logger.error( "Error unscheduling job ", e );
         }
+        return date;
+    }
+
+    private static Date triggerJob( Scheduler scheduler, JobKey jobKey, long lDelay ) throws SchedulerException
+    {
+        if ( lDelay <= 0 )
+        {
+            scheduler.triggerJob( jobKey );
+            return new Date( );
+        }
+
+        // One waiting run per job: a daemon that asks for another try at the end of each run must not pile them up
+        TriggerKey triggerKey = new TriggerKey( jobKey.getName( ) + DELAYED_TRIGGER_NAME_SUFFIX, jobKey.getGroup( ) );
+        Trigger trigger = TriggerBuilder.newTrigger( ).withIdentity( triggerKey ).forJob( jobKey ).startAt( new Date( System.currentTimeMillis( ) + lDelay ) )
+                .build( );
+        Date date = scheduler.rescheduleJob( triggerKey, trigger );
+
+        if ( date == null )
+        {
+            try
+            {
+                date = scheduler.scheduleJob( trigger );
+            }
+            catch( ObjectAlreadyExistsException e )
+            {
+                // another instance has just asked for the same run
+                date = trigger.getStartTime( );
+            }
+        }
+
         return date;
     }
 

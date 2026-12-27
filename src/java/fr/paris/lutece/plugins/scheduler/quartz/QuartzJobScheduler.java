@@ -104,7 +104,7 @@ public class QuartzJobScheduler implements IDaemonScheduler
     @Override
     public boolean enqueue( DaemonEntry entry, long nDelay, TimeUnit unit )
     {
-        _jobSchedulerService.executeJob( new JobKey( entry.getId( ), Constants.DEFAULT_GROUP ) );
+        _jobSchedulerService.executeJob( new JobKey( entry.getId( ), Constants.DEFAULT_GROUP ), nDelay > 0 ? unit.toMillis( nDelay ) : 0L );
         return false;
     }
 

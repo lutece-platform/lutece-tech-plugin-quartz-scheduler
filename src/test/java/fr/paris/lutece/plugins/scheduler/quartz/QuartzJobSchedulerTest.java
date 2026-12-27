@@ -37,14 +37,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 import org.jboss.weld.junit5.EnableWeld;
 import org.jboss.weld.junit5.WeldInitiator;
 import org.jboss.weld.junit5.WeldSetup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.quartz.CronScheduleBuilder;
+import org.quartz.JobBuilder;
 import org.quartz.JobKey;
+import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
+import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
 
+import fr.paris.lutece.plugins.scheduler.quartz.job.DaemonEntryJobListener;
+import fr.paris.lutece.plugins.scheduler.quartz.job.DaemonJob;
 import fr.paris.lutece.plugins.scheduler.quartz.service.JobSchedulerService;
 import fr.paris.lutece.plugins.scheduler.quartz.service.TestJobSchedulerServices;
 import fr.paris.lutece.portal.service.daemon.DaemonEntry;
@@ -186,6 +197,49 @@ class QuartzJobSchedulerTest
         _scheduler.schedule( newDaemon( "daemon1", CRON_FAR_FUTURE ), 0, null );
         TestJobSchedulerServices.getLocalScheduler( _service ).deleteJob( new JobKey( "daemon1", Constants.DEFAULT_GROUP ) );
         assertEquals( 1, _scheduler.countEndedSchedules( ) );
+    }
+
+    @Test
+    void testDelayedRunWaitsAndIsNotPiledUp( ) throws SchedulerException
+    {
+        start( false );
+        DaemonEntry daemon = newDaemon( "daemon1", CRON_FAR_FUTURE );
+        _scheduler.schedule( daemon, 0, null );
+        Scheduler scheduler = TestJobSchedulerServices.getLocalScheduler( _service );
+        JobKey key = new JobKey( "daemon1", Constants.DEFAULT_GROUP );
+        long lBefore = System.currentTimeMillis( );
+
+        _scheduler.enqueue( daemon, 60, TimeUnit.SECONDS );
+        _scheduler.enqueue( daemon, 120, TimeUnit.SECONDS );
+
+        List<? extends Trigger> listTriggers = scheduler.getTriggersOfJob( key );
+        assertEquals( 2, listTriggers.size( ), "the schedule and one delayed run" );
+        Trigger delayed = listTriggers.stream( ).filter( t -> t.getKey( ).getName( ).endsWith( "_delayed" ) ).findFirst( ).orElseThrow( );
+        assertTrue( delayed.getNextFireTime( ).getTime( ) >= lBefore + 120_000 );
+        assertEquals( 0, scheduler.getMetaData( ).getNumberOfJobsExecuted( ) );
+        assertEquals( 0, _scheduler.countEndedSchedules( ) );
+    }
+
+    @Test
+    void testRunAskedByTheDelayedRunItself( ) throws Exception
+    {
+        start( false );
+        JobKey key = new JobKey( "retry", Constants.DEFAULT_GROUP );
+        Scheduler scheduler = TestJobSchedulerServices.getLocalScheduler( _service );
+        // it needs the daemon to be registered in the core
+        scheduler.getListenerManager( ).removeJobListener( DaemonEntryJobListener.class.getName( ) );
+        CountDownLatch runs = new CountDownLatch( 3 );
+        // as the mail daemon does when the server cannot be reached: each run asks for the next one
+        scheduler.setJobFactory( ( bundle, sched ) -> context -> {
+            runs.countDown( );
+            _service.executeJob( key, 50L );
+        } );
+        scheduler.scheduleJob( JobBuilder.newJob( DaemonJob.class ).withIdentity( key ).build( ),
+                TriggerBuilder.newTrigger( ).withSchedule( CronScheduleBuilder.cronSchedule( CRON_FAR_FUTURE ) ).build( ) );
+
+        _service.executeJob( key, 50L );
+
+        assertTrue( runs.await( 10, TimeUnit.SECONDS ), "the chain of runs goes on, runs missing: " + runs.getCount( ) );
     }
 
     private static DaemonEntry newDaemon( String strId, String strCron )
