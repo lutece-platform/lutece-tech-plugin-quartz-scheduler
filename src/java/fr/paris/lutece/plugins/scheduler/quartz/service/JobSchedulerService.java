@@ -270,7 +270,7 @@ public class JobSchedulerService
      * @param jobKey
      *            the key of the job
      * @param lDelay
-     *            the delay before the run in milliseconds, 0 to run now. A delayed run replaces the one that is still waiting for the same job.
+     *            the delay before the run in milliseconds, 0 to run now. Only one delayed run waits for a job: the earliest one.
      * @return the date of the run, null if the job is not known
      */
     public Date executeJob( JobKey jobKey, long lDelay )
@@ -314,6 +314,15 @@ public class JobSchedulerService
         TriggerKey triggerKey = new TriggerKey( jobKey.getName( ) + DELAYED_TRIGGER_NAME_SUFFIX, jobKey.getGroup( ) );
         Trigger trigger = TriggerBuilder.newTrigger( ).withIdentity( triggerKey ).forJob( jobKey ).startAt( new Date( System.currentTimeMillis( ) + lDelay ) )
                 .build( );
+        Trigger waiting = scheduler.getTrigger( triggerKey );
+
+        // No next date: it is the trigger of the run that asks for another one
+        if ( waiting != null && waiting.getNextFireTime( ) != null && !waiting.getNextFireTime( ).after( trigger.getStartTime( ) )
+                && scheduler.getTriggerState( triggerKey ) != TriggerState.ERROR )
+        {
+            return waiting.getNextFireTime( );
+        }
+
         Date date = scheduler.rescheduleJob( triggerKey, trigger );
 
         if ( date == null )

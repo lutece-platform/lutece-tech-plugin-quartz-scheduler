@@ -209,13 +209,15 @@ class QuartzJobSchedulerTest
         JobKey key = new JobKey( "daemon1", Constants.DEFAULT_GROUP );
         long lBefore = System.currentTimeMillis( );
 
+        _scheduler.enqueue( daemon, 180, TimeUnit.SECONDS );
         _scheduler.enqueue( daemon, 60, TimeUnit.SECONDS );
         _scheduler.enqueue( daemon, 120, TimeUnit.SECONDS );
 
         List<? extends Trigger> listTriggers = scheduler.getTriggersOfJob( key );
         assertEquals( 2, listTriggers.size( ), "the schedule and one delayed run" );
         Trigger delayed = listTriggers.stream( ).filter( t -> t.getKey( ).getName( ).endsWith( "_delayed" ) ).findFirst( ).orElseThrow( );
-        assertTrue( delayed.getNextFireTime( ).getTime( ) >= lBefore + 120_000 );
+        long lDelay = delayed.getNextFireTime( ).getTime( ) - lBefore;
+        assertTrue( lDelay >= 60_000 && lDelay < 120_000, "the earliest one is kept: " + lDelay );
         assertEquals( 0, scheduler.getMetaData( ).getNumberOfJobsExecuted( ) );
         assertEquals( 0, _scheduler.countEndedSchedules( ) );
     }
