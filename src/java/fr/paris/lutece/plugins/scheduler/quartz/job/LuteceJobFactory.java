@@ -64,8 +64,8 @@ public class LuteceJobFactory implements JobFactory
         }
         catch( Exception e )
         {
-            _logger.error( "Job instantiation failed ", e );
-            throw new SchedulerException( "Job instantiation failed", e );
+            // Quartz writes the exception
+            throw new SchedulerException( "The job " + bundle.getJobDetail( ).getKey( ) + " cannot be created", e );
         }
     }
 

@@ -168,8 +168,12 @@ public class JobSchedulerService
             }
             catch( IOException e )
             {
-                _logger.error( "Error loading scheduler properties file", e );
+                _logger.error( "The scheduler properties file {} cannot be read", strSchedulerFileName, e );
             }
+        }
+        else
+        {
+            _logger.error( "The scheduler is not configured: {} file(s) match {}, one is expected", resourceList.size( ), strSchedulerFileName );
         }
         return properties;
     }
@@ -236,6 +240,10 @@ public class JobSchedulerService
                     _logger.error( "Error scheduling local job {}", job.getKey( ).getName( ), e );
                 }
             }
+            else
+            {
+                _logger.warn( "The job {} is not scheduled: the local scheduler is not started", job.getKey( ).getName( ) );
+            }
         }
         return date;
     }
@@ -255,7 +263,7 @@ public class JobSchedulerService
         }
         catch( SchedulerException e )
         {
-            _logger.error( "Error unscheduling job ", e );
+            _logger.error( "Error unscheduling the job {}", jobId, e );
         }
     }
 
@@ -297,7 +305,7 @@ public class JobSchedulerService
         }
         catch( SchedulerException e )
         {
-            _logger.error( "Error unscheduling job ", e );
+            _logger.error( "Error triggering the job {}", jobKey, e );
         }
         return date;
     }
