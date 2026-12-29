@@ -34,9 +34,10 @@
 package fr.paris.lutece.plugins.scheduler.quartz.job;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -110,7 +111,10 @@ class DaemonJobTest
         JobExecutionException e = assertThrows( JobExecutionException.class, ( ) -> new DaemonJob( new TestDaemon( failure ) ).execute( context( ) ) );
 
         assertSame( failure, e.getCause( ) );
-        assertNull( _result );
+        // the screen of the daemons shows the failure, not the logs of the last successful run
+        String strLogs = (String) _result;
+        assertTrue( strLogs.contains( "IllegalStateException" ) && strLogs.contains( ID ), strLogs );
+        assertFalse( strLogs.contains( "junit)" ), strLogs );
         assertEquals( 1, _listEvents.stream( ).filter( ev -> ev.getLevel( ) == Level.ERROR && ev.getThrown( ) == failure ).count( ) );
     }
 

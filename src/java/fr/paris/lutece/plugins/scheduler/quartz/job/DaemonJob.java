@@ -53,6 +53,9 @@ public class DaemonJob implements Job
     /** lutece-core 8.1 runs the daemon and logs what the run did (DaemonRunner); lutece-core 8.0 does not have this class */
     private static final boolean RUN_BY_CORE = isRunByCore( );
 
+    /** lutece-core 8.1.1 gives the text to show for a failed run */
+    private static final boolean FAILURE_LOGS_BY_CORE = RUN_BY_CORE && hasFailureLogs( );
+
     private final Daemon _daemon;
 
     /**
@@ -94,6 +97,11 @@ public class DaemonJob implements Job
         }
         catch( Exception e )
         {
+            if ( FAILURE_LOGS_BY_CORE )
+            {
+                // the result is kept as the logs of the run: without it, the screen shows the logs of the last successful one
+                context.setResult( DaemonRunner.getFailureLogs( context.getJobDetail( ).getJobDataMap( ).getString( Constants.DAEMON_ENTRY_ID_JOB_MAP_KEY ), e ) );
+            }
             throw new JobExecutionException( "Error retrieving or executing Daemon instance", e );
         }
     }
@@ -106,6 +114,19 @@ public class DaemonJob implements Job
             return true;
         }
         catch( ClassNotFoundException e )
+        {
+            return false;
+        }
+    }
+
+    private static boolean hasFailureLogs( )
+    {
+        try
+        {
+            DaemonRunner.class.getMethod( "getFailureLogs", String.class, Throwable.class );
+            return true;
+        }
+        catch( NoSuchMethodException e )
         {
             return false;
         }
